@@ -1,0 +1,37 @@
+# Thresholds: pool alarms copy the SRX config (raise 80 / clear 60); others are
+# starting points from the KPI catalog. Tune after two weeks of baseline.
+groups:
+  - name: srx-cgnat
+    rules:
+      - alert: CgnatExporterDown
+        expr: cgnat_up == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "CGNAT poll of {{ $labels.node }} failing"}
+      - alert: CgnatPbaPoolHigh
+        expr: 100 * cgnat_pba_blocks_used / cgnat_pba_blocks_total > 80
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.node }} pool {{ $labels.pool }} at {{ $value | printf \"%.0f\" }}% of PBA blocks"}
+      - alert: CgnatPbaPoolCritical
+        expr: 100 * cgnat_pba_blocks_used / cgnat_pba_blocks_total > 90
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.node }} pool {{ $labels.pool }} at {{ $value | printf \"%.0f\" }}% of PBA blocks"}
+      - alert: CgnatSubscribersAtMaxBlocks
+        expr: cgnat_pba_hosts_at_max_blocks > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} subscriber(s) on {{ $labels.node }}/{{ $labels.pool }} hold all their blocks"}
+      - alert: CgnatSessionTableHigh
+        expr: 100 * sum by (node) (cgnat_sessions_current) / sum by (node) (cgnat_sessions_max) > 70
+        for: 5m
+        labels: {severity: warning}
+      - alert: CgnatNatLogDiscards
+        expr: increase(cgnat_log_discarded{module="NAT"}[15m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.node }} discarded NAT logs (subscriber traceability gap)"}
+      - alert: CgnatMnhaDegraded
+        expr: cgnat_mnha_peer_conn_state_ok == 0 or cgnat_mnha_peer_icd_conn_state_ok == 0 or cgnat_mnha_cold_sync_status_ok == 0
+        for: 1m
+        labels: {severity: critical}

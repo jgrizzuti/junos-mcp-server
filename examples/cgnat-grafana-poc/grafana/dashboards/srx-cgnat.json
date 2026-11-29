@@ -1,0 +1,1690 @@
+{
+  "title": "SRX CGNAT",
+  "uid": "srx-cgnat",
+  "tags": [
+    "srx",
+    "cgnat",
+    "nat",
+    "pba"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "PBA subscriber alarm",
+        "datasource": {
+          "type": "loki",
+          "uid": "${ds_loki}"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "expr": "{job=\"srx\", host=~\"$log_node\", event=~\"RT_SRC_NAT_.*(ALARM|THRESHOLD).*\"}",
+        "titleFormat": "{{event}}",
+        "textFormat": "{{host}}"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus"
+      },
+      {
+        "name": "ds_loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki"
+      },
+      {
+        "name": "node",
+        "label": "node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "includeAll": true,
+        "query": {
+          "query": "label_values(cgnat_up, node)",
+          "refId": "A"
+        },
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "log_node",
+        "label": "log_node",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "${ds_loki}"
+        },
+        "multi": true,
+        "includeAll": true,
+        "query": {
+          "label": "host",
+          "stream": "{job=\"srx\"}",
+          "type": 1,
+          "refId": "B"
+        },
+        "refresh": 2,
+        "current": {
+          "text": "SRX03",
+          "value": [
+            "SRX03"
+          ]
+        }
+      },
+      {
+        "name": "search",
+        "label": "search",
+        "type": "textbox",
+        "query": ""
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Health strip",
+      "id": 1,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Session table used",
+      "id": 2,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 1. show security monitoring. Warn 70 %, crit 85 %.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum by (node) (cgnat_sessions_current{node=~\"$node\"}) / sum by (node) (cgnat_sessions_max{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Worst PBA pool",
+      "id": 3,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 11-12. retrieve-source-nat-pool-information blocks used/total (pba-umib.py source). Alarm raise 80 / clear 60 on the SRX.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (node) (100 * cgnat_pba_blocks_used{node=~\"$node\"} / cgnat_pba_blocks_total{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Subscribers at max blocks",
+      "id": 4,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 25. Hosts holding all max-blocks-per-host blocks (port-block listing; needs BLOCK_DETAIL=1).",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node) (cgnat_pba_hosts_at_max_blocks{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "NAT logs discarded (1h)",
+      "id": 5,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 32. show security log statistics. Any discard is a traceability gap.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node) (increase(cgnat_log_discarded{module=\"NAT\", node=~\"$node\"}[1h]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 100
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "SRG1 state",
+      "id": 6,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 34. show chassis high-availability information.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cgnat_mnha_srg_state{srg=\"1\", node=~\"$node\"} == 1",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "name"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Findings (critical / warning)",
+      "id": 7,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "Checks from get_cgnat_status (srx-nat skill + SRX_CGN.docx).",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (severity) (cgnat_findings{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{severity}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "critical"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "row",
+      "title": "Pools, blocks and public IPs",
+      "id": 8,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "PBA pool utilization",
+      "id": 9,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 11-12, 19.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * cgnat_pba_blocks_used{node=~\"$node\"} / cgnat_pba_blocks_total{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "PBA blocks in use",
+      "id": 10,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 12. Same numbers as jnxUtil pba_blocks_<pool>_used / _total.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cgnat_pba_blocks_used{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}}"
+        },
+        {
+          "refId": "B",
+          "expr": "cgnat_pba_blocks_total{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}} total"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*total"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "type": "table",
+      "title": "Pool settings",
+      "id": 11,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "Block size, max blocks, recycle timeout (SRX_CGN: recycle avoids blocks held forever), public IPs in use and most subscribers on one IP (KPI 35).",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cgnat_pba_block_size_ports{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "expr": "cgnat_pba_max_blocks_per_host{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "expr": "cgnat_pba_recycle_timeout_seconds{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "D",
+          "expr": "cgnat_pba_external_ips_in_use{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "E",
+          "expr": "cgnat_pba_hosts_per_external_ip_max{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "renameByName": {
+              "Value #A": "block size",
+              "Value #B": "max blocks/host",
+              "Value #C": "recycle s",
+              "Value #D": "public IPs used",
+              "Value #E": "max subs/IP"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "NAT translation rate",
+      "id": 12,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 38. rate of pool translation hits (show security nat source pool all).",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node, pool) (rate(cgnat_pool_translation_hits{node=~\"$node\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Public IPs in use and subscribers per IP",
+      "id": 13,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 35. Ceiling per IP = 64,512 ports / block size.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cgnat_pba_external_ips_in_use{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}} IPs in use"
+        },
+        {
+          "refId": "B",
+          "expr": "cgnat_pba_hosts{node=~\"$node\"} / clamp_min(cgnat_pba_external_ips_in_use{node=~\"$node\"}, 1)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}} avg subs/IP"
+        },
+        {
+          "refId": "C",
+          "expr": "cgnat_pba_hosts_per_external_ip_max{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{pool}} max subs/IP"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "row",
+      "title": "PBA behaviour (logs: pick the active node in log_node to avoid double counting)",
+      "id": 14,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Block allocations and releases",
+      "id": 15,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "description": "KPI 24. RT_SRC_NAT_PBA_ALLOC / RELEASE from the sd-syslog stream in Loki.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 22
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (host, event) (count_over_time({job=\"srx\", host=~\"$log_node\", event=~\"RT_SRC_NAT_PBA_(ALLOC|RELEASE)\"}[$__interval]))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          },
+          "legendFormat": "{{host}} {{event}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Subscribers at max blocks (from logs, 15 m)",
+      "id": 16,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "description": "KPI 25. Distinct internal-ip whose ALLOC had block-used = block-max-per-host.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 22
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(sum by (internal_ip) (count_over_time({job=\"srx\", host=~\"$log_node\", event=\"RT_SRC_NAT_PBA_ALLOC\"} | regexp `internal-ip=\"(?P<internal_ip>[^\"]+)\"` | regexp `block-used=\"(?P<block_used>\\d+)\"` | regexp `block-max-per-host=\"(?P<block_max>\\d+)\"` | regexp `reflexive-ip=\"(?P<reflexive_ip>[^\"]+)\"` | regexp `nat-pool-name=\"(?P<nat_pool>[^\"]+)\"` | label_format at_max=`{{ if eq .block_used .block_max }}1{{ else }}0{{ end }}` | at_max=\"1\" [15m])))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          },
+          "legendFormat": "subscribers"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "bargauge",
+      "title": "Subscribers by blocks held",
+      "id": 17,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 26. Distribution like pba-stat 'blk/hosts'. Most hosts on 1 block = block size could shrink (SRX_CGN).",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 22
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (blocks) (cgnat_pba_hosts_by_block_count{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{blocks}} block(s)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Block states",
+      "id": 18,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 27. Active / Query / Inactive. Query > 20 % = persistent NAT timeout longer than last-block-recycle-timeout.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 30
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (state) (cgnat_pba_blocks_by_state{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 30
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "table",
+      "title": "Top subscribers by block allocations",
+      "id": 19,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "description": "Who churns blocks (malware or heavy users, as the TechPost notes).",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 30
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(20, sum by (internal_ip, reflexive_ip, nat_pool) (count_over_time({job=\"srx\", host=~\"$log_node\", event=\"RT_SRC_NAT_PBA_ALLOC\"} | regexp `internal-ip=\"(?P<internal_ip>[^\"]+)\"` | regexp `block-used=\"(?P<block_used>\\d+)\"` | regexp `block-max-per-host=\"(?P<block_max>\\d+)\"` | regexp `reflexive-ip=\"(?P<reflexive_ip>[^\"]+)\"` | regexp `nat-pool-name=\"(?P<nat_pool>[^\"]+)\"` [$__range])))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          },
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "allocations"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Public IPs by block allocations",
+      "id": 20,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "description": "Uneven address pairing shows up here.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 30
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(20, sum by (reflexive_ip, nat_pool) (count_over_time({job=\"srx\", host=~\"$log_node\", event=\"RT_SRC_NAT_PBA_ALLOC\"} | regexp `internal-ip=\"(?P<internal_ip>[^\"]+)\"` | regexp `block-used=\"(?P<block_used>\\d+)\"` | regexp `block-max-per-host=\"(?P<block_max>\\d+)\"` | regexp `reflexive-ip=\"(?P<reflexive_ip>[^\"]+)\"` | regexp `nat-pool-name=\"(?P<nat_pool>[^\"]+)\"` [$__range])))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          },
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "allocations"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Sessions and data plane",
+      "id": 21,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 38
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Sessions vs capacity",
+      "id": 22,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 1.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node) (cgnat_sessions_current{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} current"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (node) (cgnat_sessions_max{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} max"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "SPU CPU and memory",
+      "id": 23,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 3.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (node) (cgnat_spu_cpu_percent{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} CPU"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (node) (cgnat_spu_memory_percent{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} memory"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Sessions by protocol",
+      "id": 24,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 5. session_count_<proto>, as in the SRX_CGN utility MIB.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 39
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (protocol) (cgnat_session_count{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{protocol}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 30
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Session setup rate (logged policies)",
+      "id": 25,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "description": "KPI 2 proxy: RT_FLOW_SESSION_CREATE rate, only for policies with log session-init.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 47
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (host) (rate({job=\"srx\", host=~\"$log_node\", event=\"RT_FLOW_SESSION_CREATE\"}[1m]))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          },
+          "legendFormat": "{{host}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Valid vs invalidated sessions",
+      "id": 26,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 37 proxy. Invalidated rising with exhaustion (test plan: 2,000 valid / 3,597 invalidated).",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 47
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node, state) (cgnat_sessions_by_state{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Flow drops and fragments",
+      "id": 27,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 9. show security flow statistics.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 47
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node) (rate(cgnat_flow_statistic{counter=\"packets_dropped\", node=~\"$node\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} dropped"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (node) (rate(cgnat_flow_statistic{counter=\"fragment_packets\", node=~\"$node\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} fragments"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "row",
+      "title": "Persistent NAT and log delivery",
+      "id": 28,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "panels": []
+    },
+    {
+      "type": "gauge",
+      "title": "Persistent NAT bindings",
+      "id": 29,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 30. persistent-nat-table summary.",
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 0,
+        "y": 55
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * cgnat_persistent_nat_binding_in_use{node=~\"$node\"} / cgnat_persistent_nat_binding_total{node=~\"$node\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Security logs generated by module",
+      "id": 30,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 32/36. Ratios between modules show how much PBA saves vs per-session logging (SRX_CGN).",
+      "gridPos": {
+        "h": 7,
+        "w": 9,
+        "x": 6,
+        "y": 55
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node, module) (rate(cgnat_log_generated{node=~\"$node\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} {{module}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "NAT logs: generated on SRX vs received in Loki",
+      "id": 31,
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "KPI 33 collector ingest gap.",
+      "gridPos": {
+        "h": 7,
+        "w": 9,
+        "x": 15,
+        "y": 55
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node) (rate(cgnat_log_generated{module=\"NAT\", node=~\"$node\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} generated (SRX)"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (host) (rate({job=\"srx\", host=~\"$log_node\", app=\"RT_NAT\"}[5m]))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          },
+          "legendFormat": "{{host}} received (Loki)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "row",
+      "title": "MNHA",
+      "id": 32,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 62
+      },
+      "panels": []
+    },
+    {
+      "type": "state-timeline",
+      "title": "SRG state",
+      "id": 33,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "KPI 34/39. Failover moments line up with PBA churn above.",
+      "gridPos": {
+        "h": 7,
+        "w": 16,
+        "x": 0,
+        "y": 63
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "cgnat_mnha_srg_state{node=~\"$node\"} == 1",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} SRG{{srg}} {{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Peer / ICD / cold sync",
+      "id": 34,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "description": "1 = UP / COMPLETE.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 63
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min by (node) (cgnat_mnha_peer_conn_state_ok{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} peer"
+        },
+        {
+          "refId": "B",
+          "expr": "min by (node) (cgnat_mnha_peer_icd_conn_state_ok{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} ICD"
+        },
+        {
+          "refId": "C",
+          "expr": "min by (node) (cgnat_mnha_cold_sync_status_ok{node=~\"$node\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds_prom}"
+          },
+          "legendFormat": "{{node}} cold sync"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "row",
+      "title": "Subscriber drill-down",
+      "id": 35,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "panels": []
+    },
+    {
+      "type": "logs",
+      "title": "NAT and session logs",
+      "id": 36,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "description": "Type a subscriber IP, public IP or port in 'search' (lawful-intercept lookups: public IP + time -> internal-ip).",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 71
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"srx\", host=~\"$log_node\", app=~\"RT_NAT|RT_FLOW\"} |= \"$search\"",
+          "datasource": {
+            "type": "loki",
+            "uid": "${ds_loki}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}

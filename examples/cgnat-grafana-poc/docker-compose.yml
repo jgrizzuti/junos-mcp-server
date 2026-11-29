@@ -1,0 +1,52 @@
+# SRX CGNAT telemetry PoC: exporter (NETCONF, read-only) -> Prometheus -> Grafana.
+# Logs keep flowing over the existing path: SRX sd-syslog -> Ubuntu01 :514 -> Alloy -> Loki :3100.
+#
+# Run where the exporter can reach SRX03/SRX07 over NETCONF/SSH (the host that
+# runs junos-mcp-server works) and Grafana can reach Prometheus.
+#   JMCP_REPO=/path/to/junos-mcp-server DEVICES_FILE=/path/to/devices.json docker compose up -d
+services:
+  cgnat-exporter:
+    build: ./exporter
+    restart: unless-stopped
+    environment:
+      CGNAT_DEVICES: "${CGNAT_DEVICES:-SRX03,SRX07}"
+      POLL_INTERVAL: "${POLL_INTERVAL:-60}"
+      BLOCK_DETAIL: "${BLOCK_DETAIL:-1}"
+      DEVICES_FILE: /config/devices.json
+    volumes:
+      - ${JMCP_REPO:?set JMCP_REPO to your junos-mcp-server checkout}:/opt/junos-mcp-server:ro
+      - ${DEVICES_FILE:?set DEVICES_FILE to your devices.json}:/config/devices.json:ro
+      # mount SSH keys at the private_key_path used in devices.json, e.g.:
+      # - ~/.ssh/srx_key:/keys/srx_key:ro
+    ports:
+      - "9469:9469"
+
+  prometheus:
+    image: prom/prometheus:v2.53.2
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/cgnat-alerts.yml:/etc/prometheus/cgnat-alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+
+  # Optional: only if you do not use the existing Grafana on Ubuntu01.
+  # Start with: docker compose --profile grafana up -d
+  grafana:
+    image: grafana/grafana:11.2.2
+    profiles: ["grafana"]
+    restart: unless-stopped
+    environment:
+      LOKI_URL: "${LOKI_URL:-http://192.168.100.10:3100}"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+
+volumes:
+  prometheus-data:

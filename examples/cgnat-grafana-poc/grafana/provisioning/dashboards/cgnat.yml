@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: srx-cgnat
+    folder: CGNAT
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

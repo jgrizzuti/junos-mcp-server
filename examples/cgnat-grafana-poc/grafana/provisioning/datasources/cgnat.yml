@@ -1,0 +1,12 @@
+apiVersion: 1
+datasources:
+  - name: Prometheus-CGNAT
+    uid: prom-cgnat
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+  - name: Loki-Ubuntu01
+    uid: loki-ubuntu01
+    type: loki
+    access: proxy
+    url: ${LOKI_URL}
