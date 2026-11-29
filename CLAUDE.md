@@ -38,7 +38,7 @@ docker run --rm -it -v /path/to/devices.json:/app/config/devices.json -p 30030:3
 
 ## Architecture
 
-The server implements 11 MCP tools in `jmcp.py`:
+The server implements 12 MCP tools in `jmcp.py`:
 
 1. **execute_junos_command** - Execute arbitrary CLI commands on routers
 2. **execute_junos_command_batch** - Execute the same command on multiple routers in parallel
@@ -51,6 +51,9 @@ The server implements 11 MCP tools in `jmcp.py`:
 9. **load_and_commit_config** - Apply configuration changes (supports set/text/xml formats); always runs a commit check first, with optional `dry_run`, `confirm_timeout_mins` (commit confirmed) and `ignore_warnings` (tolerate only the listed Junos load warnings)
 10. **confirm_commit** - Confirm a pending commit confirmed so the device does not roll back
 11. **get_cgnat_status** - Read-only SRX CGNAT health: runs fixed `show security nat source ...`, session, flow, log and MNHA commands plus the `retrieve-source-nat-pool-information` RPC, and returns parsed JSON, KPIs named like the SRX PBA utility MIB (`pba_blocks_<pool>_used_perc`, `session_count_<proto>`) and findings. Parsing lives in `utils/cgnat.py`
+12. **run_junos_show_command** - Read-only variant of execute_junos_command: only `show ...` with filter-only pipe stages (`check_show_only_command`)
+
+Every tool carries MCP `ToolAnnotations` from `TOOL_ANNOTATIONS`. Only tools that cannot change a device get `readOnlyHint=True`; clients such as Hermes with `trust: untrusted` prompt the user before any other tool. Keep this map in sync when adding tools (enforced by `tests/test_tool_registry.py`).
 
 Device inventory is defined solely by the JSON mapping file loaded and validated at startup. The former `add_device` and `reload_devices` runtime device-management tools were removed for security reasons (see `.commit-logs.txt`): they let any MCP client register attacker-controlled hosts, probe arbitrary IP:port pairs, and swap the device map from arbitrary server file paths.
 
@@ -93,7 +96,7 @@ The device configuration file must follow this structure:
 
 When modifying the server:
 
-1. **Adding new tools**: Register the handler in the `TOOL_HANDLERS` dict and declare its schema in `list_tools()`. A single `@app.call_tool()` dispatcher routes calls by name — there are no per-tool `@mcp.tool()` decorators, so a handler that isn't in `TOOL_HANDLERS` is never invoked.
+1. **Adding new tools**: Register the handler in the `TOOL_HANDLERS` dict, add its entry to `TOOL_ANNOTATIONS`, and declare its schema in `list_tools()`. A single `@app.call_tool()` dispatcher routes calls by name — there are no per-tool `@mcp.tool()` decorators, so a handler that isn't in `TOOL_HANDLERS` is never invoked.
 2. **Error handling**: Use try/except blocks around device operations to catch ConnectError and general exceptions
 3. **Authentication**: Any changes must support both password and SSH key authentication types
 4. **Logging**: Use the global `log` logger for debugging (`logging.getLogger('jmcp-server')`)

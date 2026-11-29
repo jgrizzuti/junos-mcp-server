@@ -23,6 +23,7 @@ import jmcp
 
 EXPECTED_TOOLS = {
     "execute_junos_command",
+    "run_junos_show_command",
     "execute_junos_command_batch",
     "execute_junos_pfe_command",
     "get_junos_config",
@@ -76,3 +77,40 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+READ_ONLY_TOOLS = {
+    "run_junos_show_command",
+    "get_junos_config",
+    "junos_config_diff",
+    "gather_device_facts",
+    "get_router_list",
+    "get_cgnat_status",
+}
+
+
+class ToolAnnotationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_every_tool_is_annotated(self):
+        for tool in await list_advertised_tools():
+            self.assertIsNotNone(tool.annotations, tool.name)
+
+    async def test_only_read_tools_are_read_only(self):
+        read_only = {
+            tool.name
+            for tool in await list_advertised_tools()
+            if tool.annotations.readOnlyHint
+        }
+        self.assertEqual(read_only, READ_ONLY_TOOLS)
+
+    async def test_change_tools_are_destructive(self):
+        tools = {tool.name: tool for tool in await list_advertised_tools()}
+        for name in (
+            "load_and_commit_config",
+            "confirm_commit",
+            "render_and_apply_j2_template",
+            "execute_junos_command",
+            "execute_junos_command_batch",
+            "execute_junos_pfe_command",
+        ):
+            self.assertFalse(tools[name].annotations.readOnlyHint, name)
+            self.assertTrue(tools[name].annotations.destructiveHint, name)

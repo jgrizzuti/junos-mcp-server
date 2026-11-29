@@ -693,6 +693,51 @@ def check_command_blocklist(
     return False, None
 
 
+# Pipe stages accepted by run_junos_show_command. Each only filters or
+# formats output. Stages that write files (save, append, tee), run other
+# commands (request) or never return (refresh, hold) are left out.
+SHOW_ONLY_PIPE_STAGES = frozenset(
+    {
+        "compare",
+        "count",
+        "display",
+        "except",
+        "find",
+        "last",
+        "match",
+        "no-more",
+        "resolve",
+        "trim",
+    }
+)
+
+
+def check_show_only_command(command: str) -> str | None:
+    """Return an error message unless ``command`` is a read-only show command.
+
+    Accepts ``show ...`` optionally followed by pipe stages from
+    SHOW_ONLY_PIPE_STAGES. Rejects anything else, including multi-line input.
+    """
+    if not command or not command.strip():
+        return "Error: command is empty."
+    if any(ch in command for ch in "\r\n;"):
+        return "Error: only a single show command is allowed (no newlines or ';')."
+
+    stages = [" ".join(stage.split()) for stage in command.split("|")]
+    first = stages[0].lower()
+    if first != "show" and not first.startswith("show "):
+        return (
+            f"Error: '{stages[0]}' is not a show command. run_junos_show_command "
+            "only runs 'show ...' commands; use execute_junos_command for others."
+        )
+    for stage in stages[1:]:
+        keyword = stage.split(" ", 1)[0].lower() if stage else ""
+        if keyword not in SHOW_ONLY_PIPE_STAGES:
+            allowed = ", ".join(sorted(SHOW_ONLY_PIPE_STAGES))
+            return f"Error: pipe stage '| {stage}' is not allowed. Allowed: {allowed}."
+    return None
+
+
 def validate_token_from_file(
     token: str, token_file: str | Path = DEFAULT_TOKENS_FILE
 ) -> bool:
@@ -828,6 +873,26 @@ async def handle_execute_junos_command(
     )
     log.debug("content block: %s", content_block)
     return [content_block]
+
+
+async def handle_run_junos_show_command(
+    arguments: dict, context: Context
+) -> list[types.ContentBlock]:
+    """Handler for run_junos_show_command: execute_junos_command limited to show."""
+    command = arguments.get("command", "")
+    error = check_show_only_command(command)
+    if error:
+        return [
+            types.TextContent(
+                type="text",
+                text=error,
+                annotations={
+                    "router_name": arguments.get("router_name", ""),
+                    "command": command,
+                },
+            )
+        ]
+    return await handle_execute_junos_command(arguments, context=context)
 
 
 async def handle_execute_junos_command_batch(
@@ -2145,6 +2210,7 @@ def _is_error_content(content_blocks: list[types.ContentBlock]) -> bool:
 # 3. Add the tool definition to list_tools() method
 TOOL_HANDLERS = {
     "execute_junos_command": handle_execute_junos_command,
+    "run_junos_show_command": handle_run_junos_show_command,
     "execute_junos_command_batch": handle_execute_junos_command_batch,
     "get_junos_config": handle_get_junos_config,
     "junos_config_diff": handle_junos_config_diff,
@@ -2155,6 +2221,32 @@ TOOL_HANDLERS = {
     "confirm_commit": handle_confirm_commit,
     "execute_junos_pfe_command": handle_execute_pfe_command,
     "get_cgnat_status": handle_get_cgnat_status,
+}
+
+# MCP tool annotations. Clients such as Hermes (with `trust: untrusted`) ask
+# the user before calling any tool that is not marked readOnlyHint=True, so
+# only tools that cannot change a device are marked read-only.
+READ_ONLY_TOOL = types.ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True
+)
+# Arbitrary CLI/PFE commands: may run operational commands that change state.
+DEVICE_COMMAND_TOOL = types.ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+# Loads or commits configuration.
+CONFIG_CHANGE_TOOL = types.ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+
+TOOL_ANNOTATIONS = {
+    "execute_junos_command": DEVICE_COMMAND_TOOL,
+    "run_junos_show_command": READ_ONLY_TOOL,
+    "execute_junos_command_batch": DEVICE_COMMAND_TOOL,
+    "execute_junos_pfe_command": DEVICE_COMMAND_TOOL,
+    "get_junos_config": READ_ONLY_TOOL,
+    "junos_config_diff": READ_ONLY_TOOL,
+    "render_and_apply_j2_template": CONFIG_CHANGE_TOOL,
+    "gather_device_facts": READ_ONLY_TOOL,
+    "get_router_list": READ_ONLY_TOOL,
+    "load_and_commit_config": CONFIG_CHANGE_TOOL,
+    "confirm_commit": CONFIG_CHANGE_TOOL,
+    "get_cgnat_status": READ_ONLY_TOOL,
 }
 
 
@@ -2199,7 +2291,40 @@ def create_mcp_server() -> Server:
     @app.list_tools()
     async def list_tools() -> list[types.Tool]:
         """List available tools"""
-        return [
+        tools = [
+            types.Tool(
+                name="run_junos_show_command",
+                description=(
+                    "Read-only: run a single Junos 'show ...' command on the "
+                    "router. Optional pipe stages are limited to output filters "
+                    "(match, except, find, count, last, no-more, display, trim, "
+                    "resolve, compare). Anything else, including '| save', "
+                    "'| request' or non-show commands, is refused before the "
+                    "device is contacted."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "router_name": {
+                            "type": "string",
+                            "description": "The name of the router",
+                        },
+                        "command": {
+                            "type": "string",
+                            "description": (
+                                "A show command, e.g. 'show interfaces terse "
+                                "| match ge-'"
+                            ),
+                        },
+                        "timeout": {
+                            "type": "integer",
+                            "description": "Command timeout in seconds",
+                            "default": 360,
+                        },
+                    },
+                    "required": ["router_name", "command"],
+                },
+            ),
             types.Tool(
                 name="execute_junos_command",
                 description="Execute a Junos command on the router",
@@ -2622,6 +2747,9 @@ def create_mcp_server() -> Server:
                 },
             ),
         ]
+        for tool in tools:
+            tool.annotations = TOOL_ANNOTATIONS[tool.name]
+        return tools
 
     return app
 
