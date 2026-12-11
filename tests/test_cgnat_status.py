@@ -374,3 +374,132 @@ class CgnatHandlerTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+VSRX_SESSION_SUMMARY = """
+Unicast-sessions: 12
+Multicast-sessions: 0
+Services-offload-sessions: 0
+Failed-sessions: 0
+Sessions-in-drop-flow: 0
+Sessions-in-use: 14
+  Valid sessions: 12
+  Pending sessions: 0
+  Invalidated sessions: 2
+  Sessions in other states: 0
+Maximum-sessions: 524288
+"""
+
+VSRX_MONITORING = """
+                  Flow session   Flow session     CP session     CP session
+FPC PIC CPU Mem        current        maximum        current        maximum
+  0   0   0  72             14         524288            N/A            N/A
+"""
+
+VSRX_POOL_ALL = """
+Total pools: 2
+Pool name                  : CGN-PBA-POOL
+Pool id                    : 4
+Routing instance           : default
+Host address base          : 0.0.0.0
+Port                       : [1024, 65535]
+port overloading           : 1
+Address assignment         : paired
+Total addresses            : 1
+Translation hits           : 65
+Port block size            : 32
+Max port blocks per host   : 4
+Used/total port blocks     : 3/2016
+Address range                        Single Ports   Twin Ports
+     10.150.0.1 - 10.150.0.1              0              0
+Total used ports           :         0              0
+
+Pool name                  : CGN-DET-POOL
+Pool id                    : 5
+Translation hits           : 66
+Port block size            : 100
+Total addresses            : 1
+"""
+
+
+class VsrxFormatTests(unittest.TestCase):
+    """vSRX 24.4R2 output shapes seen on the SRX03/SRX07 lab pair."""
+
+    def test_session_summary_without_total_line(self):
+        parsed = cgnat.parse_session_summary(VSRX_SESSION_SUMMARY)
+        self.assertEqual(parsed["total_sessions"], 14)
+        self.assertEqual(parsed["valid_sessions"], 12)
+        self.assertEqual(parsed["invalidated_sessions"], 2)
+        self.assertEqual(parsed["maximum_sessions"], 524288)
+
+    def test_monitoring_with_na_cp_columns(self):
+        (row,) = cgnat.parse_security_monitoring(VSRX_MONITORING)
+        self.assertEqual(row["memory"], 72)
+        self.assertEqual(row["sessions_current"], 14)
+        self.assertEqual(row["sessions_max"], 524288)
+        self.assertNotIn("cp_sessions_current", row)
+
+    def test_pool_all_blocks_feed_kpis(self):
+        pools = cgnat.parse_source_pools(VSRX_POOL_ALL)
+        pba = pools[0]
+        self.assertEqual((pba["used_blocks"], pba["total_blocks"]), (3, 2016))
+        self.assertNotIn("used_blocks", pools[1])
+        kpis = cgnat.derive_kpis({"pools": {"pools": pools}})
+        self.assertEqual(kpis["pba_blocks_CGN-PBA-POOL_total"], 2016)
+        self.assertEqual(kpis["pba_blocks_CGN-PBA-POOL_used_perc"], 1)
+        self.assertNotIn("pba_blocks_CGN-DET-POOL_total", kpis)
+
+
+# Verbatim from SRX03 (vSRX 24.4R2), get_cgnat_status include_raw, 2026-12-11
+LIVE_NAT_SUMMARY = (
+    "\nTotal port number usage for port translation pool: 129012\n"
+    "Maximum port number for port translation pool: 50331648\n"
+    "Total pools: 2\n"
+    "Pool                 Address                  Routing              PAT  Total\n"
+    "Name                 Range                    Instance                  Address\n"
+    "CGN-PBA-POOL         10.150.0.1-10.150.0.1    default              yes  1    \n"
+    "CGN-DET-POOL         10.150.1.1-10.150.1.1    default              yes  1    \n"
+    "\nTotal rules: 2\n"
+    "Rule name : CGN-PBA\n"
+    "    Rule set  : CGN-KALI\n"
+    "    Action    : CGN-PBA-POOL\n"
+    "    From      : untrust               To : trust               \n"
+    "Rule name : CGN-DET\n"
+    "    Rule set  : CGN-KALI\n"
+    "    Action    : CGN-DET-POOL\n"
+    "    From      : untrust               To : trust               \n"
+)
+
+LIVE_LOG_STATS = (
+    "\nLog Module Statistics\nName               Generated       Discarded\n"
+    "--------------------------------------------\n"
+    "NAT                10              0\n"
+    "FLOW               10578           0\n"
+    "STATEFUL-HA-OPEN   0               0\n"
+    "\nLog stream Statistics\nName               send            Fail\n"
+    "--------------------------------------------\n"
+    "192.168.100.10     10575           0\n"
+)
+
+
+class LiveSrx03Tests(unittest.TestCase):
+    def test_nat_summary_lists_every_rule(self):
+        parsed = cgnat.parse_nat_summary(LIVE_NAT_SUMMARY)
+        self.assertEqual(parsed["total_rules"], 2)
+        self.assertEqual(parsed["total_pools"], 2)
+        self.assertEqual([r["rule"] for r in parsed["rules"]], ["CGN-PBA", "CGN-DET"])
+        self.assertEqual(parsed["rules"][1]["action"], "CGN-DET-POOL")
+        self.assertEqual(
+            (parsed["rules"][0]["from"], parsed["rules"][0]["to"]), ("untrust", "trust")
+        )
+        self.assertEqual(
+            [p["pool"] for p in parsed["pools"]], ["CGN-PBA-POOL", "CGN-DET-POOL"]
+        )
+        self.assertTrue(parsed["pools"][0]["pat"])
+
+    def test_log_modules_with_hyphen_and_stream_rows(self):
+        modules = cgnat.parse_log_statistics(LIVE_LOG_STATS)
+        self.assertIn("STATEFUL-HA-OPEN", modules)
+        self.assertEqual(modules["FLOW"]["generated"], 10578)
+        # the stream table row is not a module
+        self.assertNotIn("192.168.100.10", modules)
