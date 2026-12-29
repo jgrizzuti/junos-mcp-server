@@ -39,16 +39,20 @@ from typing import Any, Dict, Generic, Literal
 import anyio
 import mcp.types as types
 import yaml
-from jinja2 import Environment, StrictUndefined, TemplateError
+from jinja2 import StrictUndefined, TemplateError
+from jinja2.exceptions import SecurityError
+from jinja2.sandbox import SandboxedEnvironment
 from jnpr.junos import Device
 from jnpr.junos.exception import (
     ConnectError,
     ConfigLoadError,
     CommitError,
     LockError,
+    RpcError,
     RpcTimeoutError,
 )
 from jnpr.junos.utils.config import Config
+from lxml import etree
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.session import ServerSessionT
@@ -591,39 +595,50 @@ def _matches_blocklist_tokens(value: str, pattern: str) -> bool:
     return True
 
 
-def check_config_blocklist(
-    config_text: str, block_file: str = "block.cfg"
-) -> tuple[bool, str | None]:
-    """Return whether the submitted config should be blocked based on tokenized regex patterns."""
-    if not config_text:
-        return False, None
+def _read_blocklist_patterns(
+    block_file: str,
+) -> tuple[Path, list[str] | None, str | None]:
+    """Resolve block_file and read its non-comment patterns.
 
+    Returns (resolved path, patterns, error). On a missing or unreadable file
+    patterns is None and error holds the refusal message: callers fail closed.
+    """
     block_file_path = Path(block_file)
     if not block_file_path.is_absolute() and not block_file_path.exists():
         block_file_path = Path(__file__).resolve().parent / block_file
 
     if not block_file_path.exists():
         return (
-            True,
+            block_file_path,
+            None,
             f"Error: blocklist file '{block_file_path}' not found. "
             "Refusing to apply configuration.",
         )
 
     try:
         with open(block_file_path, "r", encoding="utf-8") as f:
-            blocked_patterns = [
+            patterns = [
                 line.strip()
                 for line in f
                 if line.strip() and not line.strip().startswith("#")
             ]
     except OSError as e:
-        return True, f"Error: unable to read blocklist file '{block_file_path}': {e}"
+        return (
+            block_file_path,
+            None,
+            f"Error: unable to read blocklist file '{block_file_path}': {e}",
+        )
+    return block_file_path, patterns, None
 
-    config_lines = [
-        " ".join(line.split()) for line in config_text.splitlines() if line.strip()
-    ]
 
-    for pattern in blocked_patterns:
+def _first_blocked_config_line(
+    config_lines: list[str],
+    patterns: list[str],
+    block_file_path: Path,
+    what: str,
+) -> tuple[bool, str | None]:
+    """Match normalized config lines against blocklist patterns, first hit wins."""
+    for pattern in patterns:
         for config_line in config_lines:
             try:
                 matches = _matches_blocklist_tokens(config_line, pattern)
@@ -635,11 +650,158 @@ def check_config_blocklist(
 
             if matches:
                 return True, (
-                    f"Blocked configuration rejected: line '{config_line}' "
+                    f"Blocked configuration rejected: {what} '{config_line}' "
                     f"matches blocked pattern '{pattern}'"
                 )
 
     return False, None
+
+
+def check_config_blocklist(
+    config_text: str, block_file: str = "block.cfg"
+) -> tuple[bool, str | None]:
+    """Return whether the submitted config should be blocked based on tokenized regex patterns.
+
+    This is the cheap pre-check on the text the client sent, before any device
+    is touched. It only understands one `set` statement per line, so it is not
+    the guardrail: a change expressed as text/xml, under `edit`, via a group,
+    or as a combined `set ... class ... authentication ...` line passes it.
+    check_candidate_blocklist, run against the device's candidate after the
+    load, catches those.
+    """
+    if not config_text:
+        return False, None
+
+    block_file_path, blocked_patterns, error = _read_blocklist_patterns(block_file)
+    if error:
+        return True, error
+
+    config_lines = [
+        " ".join(line.split()) for line in config_text.splitlines() if line.strip()
+    ]
+    return _first_blocked_config_line(
+        config_lines, blocked_patterns, block_file_path, "line"
+    )
+
+
+def _config_set_lines(
+    dev: Device,
+    database: str,
+    inherit: bool = True,
+    filter_xml: str | None = None,
+) -> list[str]:
+    """One configuration database as `| display set` lines.
+
+    With inherit=True (`| display inheritance`) Junos expands apply-groups
+    into the target hierarchies and drops the `groups`/`apply-groups`
+    statements themselves, so the lines describe what the device will
+    actually run. filter_xml narrows the fetch to one hierarchy, e.g.
+    "groups". Verified on an MX240 running Junos 23.4R2 (the reply is a
+    <configuration-set> text element).
+    """
+    options = {"database": database, "format": "set"}
+    if inherit:
+        options["inherit"] = "inherit"
+    reply = dev.rpc.get_config(filter_xml=filter_xml, options=options)
+    if not isinstance(reply, etree._Element):
+        raise ValueError(f"unexpected {database} configuration reply: {reply!r}")
+    node = (
+        reply
+        if reply.tag == "configuration-set"
+        else reply.find(".//configuration-set")
+    )
+    if node is None:
+        raise ValueError(f"{database} configuration reply has no <configuration-set>")
+    return [
+        " ".join(line.split())
+        for line in (node.text or "").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+# How a statement present in the committed config but gone from the candidate
+# reads as a change: a removed `set` is a `delete`, and so on.
+_REMOVAL_VERBS = {
+    "set": "delete",
+    "deactivate": "activate",
+    "activate": "deactivate",
+    "protect": "unprotect",
+    "unprotect": "protect",
+}
+
+
+def _set_lines_diff(before: list[str], after: list[str]) -> list[str]:
+    """Statements added in `after` plus, verb-flipped, those dropped from `before`."""
+    before_set, after_set = set(before), set(after)
+    changes = [line for line in after if line not in before_set]
+    for line in before:
+        if line in after_set:
+            continue
+        verb, _, rest = line.partition(" ")
+        changes.append(f"{_REMOVAL_VERBS.get(verb, verb)} {rest}".strip())
+    return changes
+
+
+def _candidate_change_lines(dev: Device) -> list[str]:
+    """Set-format statements the candidate adds to or removes from the committed config.
+
+    Two views are diffed, so the result is independent of how the change was
+    submitted (set/text/xml, `edit` context, apply-groups):
+
+    * both databases with group inheritance resolved, which is what the
+      device would run;
+    * the `groups` hierarchy of both databases as written, with the
+      `groups <name>` prefix stripped. The inherited view drops group bodies
+      and hides an inherited statement that a directly configured one
+      overrides, so a blocked statement planted in an applied group would
+      otherwise sit dormant, pass, and take effect whenever the direct
+      statement is removed.
+    """
+    changes = _set_lines_diff(
+        _config_set_lines(dev, "committed"), _config_set_lines(dev, "candidate")
+    )
+    group_changes = _set_lines_diff(
+        _config_set_lines(dev, "committed", inherit=False, filter_xml="groups"),
+        _config_set_lines(dev, "candidate", inherit=False, filter_xml="groups"),
+    )
+    for line in group_changes:
+        tokens = line.split()
+        # "<verb> groups <name> <statement...>" -> "<verb> <statement...>"
+        if len(tokens) >= 4 and tokens[1] == "groups":
+            changes.append(" ".join([tokens[0], *tokens[3:]]))
+    return list(dict.fromkeys(changes))
+
+
+def check_candidate_blocklist(
+    dev: Device, block_file: str = "block.cfg"
+) -> tuple[bool, str | None]:
+    """Check the loaded candidate's effective changes against block.cfg.
+
+    Call after a load and before any commit check or commit, while the
+    configuration is locked. Fails closed if the blocklist or the device's
+    configuration cannot be read; an RpcTimeoutError propagates so the caller
+    drops the session as it would for any other timeout. With no patterns
+    configured the device is not queried.
+    """
+    block_file_path, patterns, error = _read_blocklist_patterns(block_file)
+    if error:
+        return True, error
+    if not patterns:
+        return False, None
+
+    try:
+        changes = _candidate_change_lines(dev)
+    except RpcTimeoutError:
+        raise
+    except Exception as e:
+        return True, (
+            "Error: could not read the candidate configuration to check it "
+            f"against '{block_file_path}' ({e}). Refusing to commit."
+        )
+
+    return _first_blocked_config_line(
+        changes, patterns, block_file_path, "resulting candidate change"
+    )
 
 
 def check_command_blocklist(
@@ -1186,10 +1348,12 @@ def _parse_ignore_warnings(value) -> list[str] | None:
     """Validate an optional ignore_warnings argument for load_and_commit_config.
 
     Returns None when no warnings should be ignored, otherwise a list of
-    non-empty strings. PyEZ matches each one (case-insensitive regex search)
-    against the warning text of the load RPC, so only those warnings are
-    tolerated; errors and any other warning still fail the load. A blanket
-    ``True`` is deliberately not accepted.
+    patterns for PyEZ's ``ignore_warning``. PyEZ runs each one as a
+    case-insensitive regex search on the warning text of the load RPC, so
+    entries are stripped and escaped here to match as literal text: regex
+    wildcards have no effect and an entry can never be an invalid regex.
+    Errors and any other warning still fail the load. A blanket ``True`` and
+    entries without a letter or digit (``.``, ``.*``) are not accepted.
     """
     if value is None:
         return None
@@ -1199,12 +1363,15 @@ def _parse_ignore_warnings(value) -> list[str] | None:
         raise ValueError(
             f"ignore_warnings must be a non-empty list of strings, got {value!r}"
         )
+    patterns = []
     for item in value:
-        if not isinstance(item, str) or not item.strip():
+        if not isinstance(item, str) or not any(c.isalnum() for c in item):
             raise ValueError(
-                f"ignore_warnings entries must be non-empty strings, got {item!r}"
+                "ignore_warnings entries must be strings containing warning "
+                f"text, got {item!r}"
             )
-    return list(value)
+        patterns.append(re.escape(item.strip()))
+    return patterns
 
 
 def _confirmed_commit_note(router_name: str, confirm_timeout: int | None) -> str:
@@ -1353,6 +1520,14 @@ def _apply_rendered_config_sync(
                     )
                     return f"ℹ️  {rtr_name}: No configuration changes detected", msgs
 
+                # The pre-check on the rendered text only sees `set` lines;
+                # this one sees what the device would actually commit.
+                is_blocked, blocked_message = check_candidate_blocklist(dev)
+                if is_blocked:
+                    msgs.append(("error", f"{rtr_name}: {blocked_message}"))
+                    cu.rollback()
+                    return f"❌ {rtr_name}: {blocked_message}", msgs
+
                 if dry_run:
                     return _dry_run_commit_check(rtr_name, cu, diff, msgs), msgs
 
@@ -1490,7 +1665,14 @@ async def handle_render_and_apply_j2_template(
 
     try:
         await context.info("Rendering Jinja2 template...")
-        env = Environment(
+        # template_content is caller-controlled input, not an operator-authored
+        # file, so it must be rendered in Jinja2's sandbox. A plain Environment
+        # lets a template walk ''.__class__.__mro__ / cycler.__init__.__globals__
+        # to os/subprocess/open and run code or read devices.json on the server
+        # (SSTI -> RCE). The sandbox refuses unsafe attribute access with
+        # SecurityError; variables come from yaml.safe_load, so they are plain
+        # data and need nothing the sandbox forbids.
+        env = SandboxedEnvironment(
             trim_blocks=True,
             lstrip_blocks=True,
             autoescape=False,
@@ -1498,6 +1680,12 @@ async def handle_render_and_apply_j2_template(
         )
         rendered_config = env.from_string(template_content).render(variables)
         await context.debug(f"Rendered configuration:\n{rendered_config}")
+    except SecurityError as e:
+        log.warning("Rejected unsafe Jinja2 template: %s", e)
+        return _error(
+            "❌ Error: template rejected by the Jinja2 sandbox. Templates may only "
+            f"use plain variables, filters, loops and conditionals: {e}"
+        )
     except TemplateError as e:
         # StrictUndefined turns a variable missing from vars_content into an
         # UndefinedError here, instead of silently rendering an empty string
@@ -1844,6 +2032,19 @@ async def handle_load_and_commit_config(
                         config_util.unlock()
                         return "No configuration changes detected"
 
+                    # The pre-check on config_text only sees `set` lines; this
+                    # one sees what the device would actually commit.
+                    is_blocked, blocked_message = check_candidate_blocklist(
+                        junos_device
+                    )
+                    if is_blocked:
+                        config_util.rollback()
+                        config_util.unlock()
+                        return (
+                            f"{blocked_message}. Nothing was committed and the "
+                            "candidate was rolled back."
+                        )
+
                     # Validate before committing. PyEZ returns True, raises
                     # CommitError, or (an ncclient corner case) a truthy error
                     # dict, so anything but True is a failure.
@@ -2032,25 +2233,42 @@ async def handle_confirm_commit(
 
 
 def _collect_cgnat_status(router_name: str, timeout: int, options: dict) -> dict:
-    """Run the fixed CGNAT show commands over one pooled connection."""
+    """Run the fixed CGNAT show commands over one pooled connection.
+
+    Only an RpcError (e.g. a command this platform does not support) is
+    tolerated and reported per command. A timeout or a lost connection
+    propagates, so the remaining commands are not sent over a dead session and
+    the pool evicts it. RpcTimeoutError subclasses RpcError, hence the
+    explicit re-raise.
+    """
     with connection_pool.get_connection(router_name, timeout) as junos_device:
 
         def run(command: str) -> str:
             try:
                 return junos_device.cli(command, warning=False)
-            except Exception as e:  # one failing command must not hide the rest
+            except RpcTimeoutError:
+                raise
+            except RpcError as e:  # unsupported here must not hide the rest
                 return f"Error: {e}"
 
         def pool_blocks(pool_name: str):
             # Same RPC and fields as JNPRAutomate/srx-pba-utility-mib pba-umib.py
-            reply = junos_device.rpc.retrieve_source_nat_pool_information(
-                normalize=True, pool_name=pool_name
-            )
+            try:
+                reply = junos_device.rpc.retrieve_source_nat_pool_information(
+                    normalize=True, pool_name=pool_name
+                )
+            except RpcTimeoutError:
+                raise
+            except RpcError as e:
+                raise cgnat.PoolBlocksError(str(e)) from e
             used = reply.findtext(".//source-pool-blk-used")
             total = reply.findtext(".//source-pool-blk-total")
             if used is None or total is None:
                 return None
-            return int(used), int(total)
+            try:
+                return int(used), int(total)
+            except ValueError as e:
+                raise cgnat.PoolBlocksError(str(e)) from e
 
         return cgnat.collect_cgnat_status(run, pool_blocks=pool_blocks, **options)
 
@@ -2356,7 +2574,12 @@ def create_mcp_server() -> Server:
                         },
                         "template_content": {
                             "type": "string",
-                            "description": "Jinja2 template content as a string.",
+                            "description": (
+                                "Jinja2 template content as a string. Rendered in a "
+                                "sandboxed environment: plain variables, filters, loops "
+                                "and conditionals only; attribute access to Python "
+                                "internals is rejected."
+                            ),
                         },
                         "vars_content": {
                             "type": "string",
@@ -2507,9 +2730,10 @@ def create_mcp_server() -> Server:
                             "minItems": 1,
                             "description": (
                                 "Warning texts to tolerate when loading, each "
-                                "matched as a case-insensitive regex against "
-                                "the Junos warning (e.g. 'block size is "
-                                "recommended'). Any other warning or any error "
+                                "matched literally (case-insensitive substring, "
+                                "no wildcards or regex) against the Junos "
+                                "warning (e.g. 'block size is recommended'). "
+                                "Any other warning or any error "
                                 "still fails the load. Omit to fail on every "
                                 "warning."
                             ),
